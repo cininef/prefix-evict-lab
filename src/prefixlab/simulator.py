@@ -44,3 +44,15 @@ def simulate(trace, cache: RadixCache) -> SimResult:
         per_request.append(len(matched) * cache.block_size)
     return SimResult(cache.policy.name, len(trace), total, hit, cache.num_evictions,
                      list(cache.eviction_ages), per_request)
+
+
+def flatten(trace):
+    """Pack a trace as (tokens, offsets) int64 arrays for the C++ core's run_flat."""
+    from array import array
+
+    offsets = array("q", [0])
+    tokens = array("q")
+    for t in trace:
+        tokens.extend(t)
+        offsets.append(len(tokens))
+    return tokens, offsets
