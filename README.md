@@ -194,6 +194,21 @@ Same model, fp32, batch 1, on a rented RTX 3090 (shared host, 1-min load average
     per uncached token: larger models, longer prompts, or a forward without
     launch overhead.
 
+### A C++17 core
+
+18. **Same decisions, 4.6-15.5x faster.** `csrc/radix_cache.hpp` ports the tree
+    and all five policies to C++17 (pybind11). On every policy x workload (agent,
+    branch with pauses, RAG, RL rollout) x cache size (16/64/256 blocks), per-request
+    hits, eviction counts and eviction ages equal the Python reference (61 cases;
+    ties are broken by insertion order on both sides). Replay costs 3-49 us per
+    request vs 36-245 us in Python (`benchmarks/ccache_speed.py`, one run on an
+    Apple laptop; repeat runs vary by ~10%). The first version was only ~4x faster:
+    converting Python lists to `std::vector` took about half the time, so
+    `run_flat` reads a packed int64 buffer without copying. What remains is a
+    heap-allocated key per block, hash lookups and a linear scan over leaves on
+    each eviction. Next to a 20-40 ms prefill this overhead is negligible; it
+    matters for scheduler cost at high request rates, not for TTFT here.
+
 **Measurement lessons**, each found because a check failed:
 
 - Repeating one point back to back gave 1-3 ms IQRs, while the same forward
@@ -217,8 +232,8 @@ this was fixed. The regression test is
 
 ```
                  ┌────────────────────────────────────────────┐
-  workloads      │ trace.py: synthetic multi-turn agent trace  │
-  (B)            │ (planned: RAG-Zipf, branching, real logs)   │
+  workloads      │ trace / branch_trace / rag_trace /          │
+  (B)            │ rollout_trace (agent, fork+pause, RAG, RL)  │
                  └───────────────────┬────────────────────────┘
                                      │ list of token-id prompts
                                      ▼
@@ -230,9 +245,9 @@ this was fixed. The regression test is
                  ▼                              ▼
    ┌───────────────────────────┐    ┌──────────────────────────────┐
    │ radix_cache.py (A)        │    │ policies.py / oracle.py      │
-   │ block-level prefix tree   │◄───│ LRU, LFU, CostAware, Belady  │
-   │ ref-count pinning         │    │ priority(node, now); lowest   │
-   │ leaf-only eviction        │    │ priority is evicted first     │
+   │ block-level prefix tree   │◄───│ LRU, LFU, CostAware, ARC,    │
+   │ ref-count pinning         │    │ ARCAged, Belady oracle;      │
+   │ leaf-only eviction        │    │ lowest priority goes first   │
    └─────────────┬─────────────┘    └──────────────────────────────┘
                  ▼
    ┌───────────────────────────┐
@@ -245,6 +260,9 @@ this was fixed. The regression test is
    scatters new blocks, decodes greedily
  latency.py: prefill/gather model fitted from engine measurements; prices a
    simulated run as TTFT
+ csrc/ (C++17, pybind11 -> prefixlab._ccache): the same tree and all five
+   policies; makes the same decisions as the Python reference (61 parity
+   cases) and replays traces 4.6-15.5x faster
 ```
 
 Design notes:
@@ -277,7 +295,14 @@ python benchmarks/ttft_from_sim.py docs/latency_mps.json  # hit rate -> TTFT
 python benchmarks/workload_sweep.py docs/latency_mps.json # agent workloads
 python benchmarks/rag_order.py docs/latency_mps.json      # synthetic RAG orders
 python benchmarks/paired.py docs/workloads_*.json docs/rag_order_*.json --candidate arc_aged
+python benchmarks/ccache_speed.py                         # C++ core vs Python, same decisions
+
+bash scripts/gpu_run.sh                  # on a CUDA box: parity, latency fit, per-policy
+                                         # TTFT, Nsight Systems timeline (writes docs/*_cuda.*)
 ```
+
+The C++ core is built by `pip install -e .` (needs a C++17 compiler; pybind11 is
+a build dependency).
 
 Add a policy:
 
@@ -291,12 +316,19 @@ class MyPolicy:
 ## Roadmap and future investigations
 
 Done: simulator, real-model engine with exact parity, validated latency model,
-agent/RAG workloads including real retrievals, an adaptive policy, and
-per-policy TTFT measured on the real engine. Next:
+agent/RAG workloads including real retrievals, an adaptive policy, per-policy
+TTFT measured on the real engine (MPS and a CUDA RTX 3090), Nsight Systems
+profiling, a C++17 core, and an RL rollout trace generator. Next (details in
+`docs/NEXT_PHASE.md`):
 
-- **End-to-end on more settings.** More seeds, the RAG streams, and a CUDA GPU
-  with a serving-style forward (paged attention, CUDA graphs), where the
-  dispatch floor and therefore the TTFT ceiling will differ.
+- **RL rollout workload (M7).** GRPO-style groups with multi-turn tool use and a
+  fresh cache per training step: does admission order (whole group together vs
+  shuffled) matter more than the policy? The trace exists; the sweep is not run.
+- **Remove the launch overhead (M9).** A fused gather kernel or paged attention
+  that reads the block table, and CUDA Graphs for the floor; profile with Nsight
+  Compute (needs a host that exposes GPU performance counters).
+- **A real serving engine.** Port ARCAged into SGLang or vLLM and measure it
+  with their serving benchmarks.
 - **Closing the oracle gap.** ARCAged is robust but Belady is still 5-13 points
   ahead. Candidates: structure signals (sharing degree, whether a session is
   still live), learned reuse prediction.
@@ -313,13 +345,15 @@ means; they are out of scope here.
 
 - Agent traces are synthetic; only the RAG retrievals are real (NFCorpus with
   BM25, queries in random order since arrival times are not available).
-- Policy results come from a **simulator**, priced as TTFT
-  by a latency model validated on one 120-request stream. They are not yet
-  measured end to end per policy.
-- The engine is batch 1 on a plain HF forward (no paged-attention kernel, no
-  CUDA graphs), 0.5B parameters, on a laptop (MPS and CPU). The dispatch-bound
-  floor is specific to this setup; a serving stack on a datacenter GPU will have
-  different constants and possibly a different shape.
+- Most policy results come from a **simulator**, priced as TTFT by a latency
+  model. End-to-end per-policy TTFT is measured only on the agent trace (3 seeds,
+  MPS and an RTX 3090), not on the RAG or branch workloads.
+- The engine is batch 1 on a plain HF forward in fp32 (no paged-attention kernel,
+  no CUDA graphs), 0.5B parameters. Measured on Apple MPS, CPU, and one rented
+  RTX 3090 on a shared host. The launch-bound floor is specific to this setup; a
+  serving stack (CUDA graphs, batching, larger models) will have different
+  constants, and the policy gaps should grow there (item 17).
+- The RL rollout trace is synthetic and has no results yet.
 - The tree is block-granular, not SGLang's compressed radix tree.
 - The oracle is an upper-bound reference. Because eviction is leaf-only, it is a
   strong heuristic bound and not a proven optimum.
@@ -339,12 +373,17 @@ list only the references I am sure of and do not cite the rest from memory.
 ```
 src/prefixlab/   block_allocator, radix_cache, policies (LRU, LFU, CostAware, ARC,
                  ARCAged), oracle, simulator, evaluate, engine (real-model KV pool),
-                 latency (fitted TTFT model), trace / branch_trace / rag_trace
+                 latency (fitted TTFT model), trace / branch_trace / rag_trace /
+                 rollout_trace
+csrc/            C++17 core (radix_cache.hpp) and pybind11 bindings
 tests/           110 tests (incl. HF greedy parity on a tiny Qwen2, C++ vs Python parity)
 benchmarks/      compare_policies, multi_seed, real_model_parity, prefill_latency,
                  validate_latency_e2e, ttft_from_sim, workload_sweep, rag_order,
-                 build_real_rag, paired
-docs/            figures; latency_{mps,cpu}.json (fits + raw points)
+                 build_real_rag, paired, e2e_policies, ccache_speed,
+                 profile_prefill, nsys_busy
+scripts/         gpu_run.sh: the CUDA run, stage by stage
+docs/            figures; latency_{mps,cpu,cuda}.json (fits + raw points);
+                 e2e_policies_*.json; Nsight Systems report; NEXT_PHASE.md (plan)
 ```
 
 ## License
