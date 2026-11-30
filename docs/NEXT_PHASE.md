@@ -63,7 +63,11 @@
 - 完成标准：10 seeds、含 Belady 上界、TTFT 换算；一段关于"调度顺序 vs 淘汰策略谁更重要"的结论（类比 RAG 里"文档顺序比策略重要"）。
 - 面试讲法："我量化了 GRPO 式 agentic rollout 中 prefix cache 的价值，以及 rollout 调度对它的影响。"
 
-### M8 上 CUDA GPU + Nsight profiling → B, C
+### M8 上 CUDA GPU + Nsight profiling → B, C（2026-11-30 完成，RTX 3090，约 $0.10）
+- 结果见 README 第 15–17 条：在 CUDA 上 6/6 逐 token 一致；floor 19.6 ms；短 prefill 只有 17% 的时间 GPU 在计算（launch-bound）；gather 固定 2.55 ms（也是 launch 开销）；policy 之间的 TTFT 差距缩小到 4% 以内。
+- Vast 容器主机屏蔽了 ncu 计数器（ERR_NVGPUCTRPERM），M9 需要另找允许的主机或 VM 实例。
+
+原计划：
 - 租一张云 GPU（L4/A10G 即可，几美元），引擎跑在 CUDA 上，fp16/bf16。
 - 用 Nsight Systems 看 prefill 的时间线：kernel launch、gather、attention、matmul 各占多少；
   验证 MPS 上的 "38 ms dispatch floor" 在 CUDA 上变成多少；加 CUDA Graphs 后 floor 再降多少。

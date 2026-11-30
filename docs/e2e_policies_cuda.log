@@ -1,0 +1,47 @@
+
+=== per-policy TTFT on the real engine (M6 repeated on CUDA) ===
+Loading weights:   0%|          | 0/290 [00:00<?, ?it/s]Loading weights:   0%|          | 1/290 [00:00<00:47,  6.05it/s]Loading weights:  84%|████████▍ | 243/290 [00:00<00:00, 1118.34it/s]Loading weights: 100%|██████████| 290/290 [00:00<00:00, 820.02it/s] 
+/venv/main/lib/python3.12/site-packages/torch/nn/modules/module.py:1794: FutureWarning: `past_key_values` is deprecated and will be removed in version 5.40.0 for `Qwen2ForCausalLM.forward`. Use `cache` instead.
+  return forward_call(*args, **kwargs)
+[transformers] `past_key_values`/`cache_params` are deprecated. Use `cache` instead.
+[1/27] lru        128 seed 0: measured   24.8 ms  predicted   25.1 ms  hit 0.672
+[2/27] lfu        128 seed 2: measured   25.1 ms  predicted   26.3 ms  hit 0.599
+[3/27] lfu         64 seed 1: measured   26.5 ms  predicted   27.6 ms  hit 0.531
+[4/27] lfu        256 seed 2: measured   23.4 ms  predicted   23.8 ms  hit 0.733
+[5/27] lru        128 seed 2: measured   26.0 ms  predicted   26.4 ms  hit 0.607
+[6/27] lru         64 seed 0: measured   27.5 ms  predicted   28.3 ms  hit 0.478
+[7/27] lru        256 seed 1: measured   23.8 ms  predicted   23.4 ms  hit 0.783
+[8/27] arc_aged   128 seed 0: measured   24.7 ms  predicted   25.0 ms  hit 0.673
+[9/27] arc_aged    64 seed 1: measured   27.5 ms  predicted   28.1 ms  hit 0.498
+[10/27] arc_aged    64 seed 0: measured   26.8 ms  predicted   27.7 ms  hit 0.516
+[11/27] arc_aged   128 seed 2: measured   25.7 ms  predicted   25.9 ms  hit 0.628
+[12/27] arc_aged   256 seed 1: measured   24.6 ms  predicted   23.3 ms  hit 0.779
+[13/27] lru        128 seed 1: measured   25.9 ms  predicted   25.9 ms  hit 0.636
+[14/27] lru         64 seed 2: measured   28.4 ms  predicted   29.2 ms  hit 0.433
+[15/27] arc_aged   128 seed 1: measured   25.1 ms  predicted   25.2 ms  hit 0.656
+[16/27] lru        256 seed 0: measured   23.9 ms  predicted   23.6 ms  hit 0.767
+[17/27] lfu         64 seed 2: measured   26.9 ms  predicted   28.0 ms  hit 0.506
+[18/27] arc_aged    64 seed 2: measured   27.2 ms  predicted   28.7 ms  hit 0.468
+[19/27] lfu         64 seed 0: measured   26.9 ms  predicted   27.5 ms  hit 0.538
+[20/27] arc_aged   256 seed 2: measured   23.5 ms  predicted   22.9 ms  hit 0.796
+[21/27] lfu        256 seed 0: measured   23.9 ms  predicted   23.9 ms  hit 0.736
+[22/27] lfu        256 seed 1: measured   23.6 ms  predicted   23.6 ms  hit 0.744
+[23/27] lru        256 seed 2: measured   23.5 ms  predicted   23.2 ms  hit 0.793
+[24/27] lru         64 seed 1: measured   27.7 ms  predicted   28.5 ms  hit 0.469
+[25/27] lfu        128 seed 1: measured   25.2 ms  predicted   25.7 ms  hit 0.630
+[26/27] arc_aged   256 seed 0: measured   23.5 ms  predicted   23.1 ms  hit 0.782
+[27/27] lfu        128 seed 0: measured   24.9 ms  predicted   25.6 ms  hit 0.633
+
+host 1-min load: 22.30 before, 40.27 after
+blocks                    lru                    lfu               arc_aged   (mean TTFT ms measured / predicted)
+    64          27.9 /   28.7          26.8 /   27.7          27.2 /   28.1
+   128          25.5 /   25.8          25.1 /   25.8          25.2 /   25.4
+   256          23.7 /   23.4          23.6 /   23.8          23.9 /   23.1
+
+paired vs lru, measured (predicted), % TTFT change:
+  lfu         64:  -3.9% ( -3.4%)
+  lfu        128:  -1.7% ( +0.2%)
+  lfu        256:  -0.6% ( +1.5%)
+  arc_aged    64:  -2.5% ( -1.8%)
+  arc_aged   128:  -1.4% ( -1.7%)
+  arc_aged   256:  +0.6% ( -1.3%)

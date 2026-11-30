@@ -9,3 +9,4 @@ docs/ROADMAP.md
 # built C++ extension
 *.so
 build/
+*.sqlite

@@ -150,6 +150,50 @@ ids, and a request prefills only its uncached suffix.
     per-size ranking is the same, and the engine's cached tokens equal the
     simulator's in every run.
 
+### On a CUDA GPU (M8)
+
+Same model, fp32, batch 1, on a rented RTX 3090 (shared host, 1-min load average
+22-40 during runs). Raw data: `docs/*_cuda.*`.
+
+15. **Exactness and the latency model carry over.** Greedy output with reused KV
+    matches HF `generate` on 6/6 replies; the 110 tests (incl. the C++ core) pass
+    on Linux. Fit: floor 19.6 ms, held-out error 6.4% mean; on the 120-request
+    stream mean TTFT is predicted within -0.1%; cached tokens match the simulator.
+16. **Short prefills are launch-bound, not compute-bound.** From the Nsight
+    Systems timeline (`benchmarks/profile_prefill.py`, busy time per NVTX range
+    from `benchmarks/nsys_busy.py`):
+
+    | Request (cached C, new N) | Kernels | GPU busy share of the range |
+    |---|---:|---:|
+    | C=0, N=32     | 1049 | 17% |
+    | C=1024, N=32  | 1320 | 26% |
+    | C=0, N=512    |  977 | 93% |
+    | C=0, N=2048   |  929 | 98% |
+
+    A 32-token prefill launches ~1000 small kernels and leaves the GPU idle most
+    of the time; the floor halves from MPS (37.7 ms) to 19.6 ms but is still
+    there. Gathering the cached prefix adds ~270 kernels (24 layers of index,
+    permute, concat) and costs a flat 2.55 ms regardless of length (R^2 = 0.18 for
+    a length term): it is launch overhead too. Both point at the next steps: CUDA
+    Graphs for the floor, and a single fused gather kernel or paged attention
+    that reads the block table directly.
+17. **When the floor dominates, eviction policy barely moves TTFT.** Per-policy
+    TTFT on the 3090, 3 seeds (measured, predicted):
+
+    | Blocks | LFU vs LRU | ARCAged vs LRU |
+    |---:|---:|---:|
+    | 64  | -3.9% (-3.4%) | -2.5% (-1.8%) |
+    | 128 | -1.7% (+0.2%) | -1.4% (-1.7%) |
+    | 256 | -0.6% (+1.5%) | +0.6% (-1.3%) |
+
+    On MPS LFU was +8% at 256 blocks; here every gap is under 4%, and at 256
+    blocks the measured and predicted signs disagree, so differences that small
+    are within noise on this host (max run error 5.2%). Hit rates are the same
+    as on MPS; what changed is that a 0.5B model on a fast GPU spends ~22 of
+    ~24 ms in floor + gather. The value of a better policy scales with compute
+    per uncached token: larger models, longer prompts, or a forward without
+    launch overhead.
+
 **Measurement lessons**, each found because a check failed:
 
 - Repeating one point back to back gave 1-3 ms IQRs, while the same forward
@@ -221,7 +265,7 @@ Design notes:
 git clone https://github.com/cininef/prefix-evict-lab
 cd prefix-evict-lab
 pip install -e ".[dev]"
-pytest                                   # 44 tests (engine parity needs .[model])
+pytest                                   # 110 tests (engine parity needs .[model])
 python benchmarks/compare_policies.py    # one trace, several cache sizes
 python benchmarks/multi_seed.py          # 10 seeds + oracle, writes the figure
 
@@ -296,7 +340,7 @@ list only the references I am sure of and do not cite the rest from memory.
 src/prefixlab/   block_allocator, radix_cache, policies (LRU, LFU, CostAware, ARC,
                  ARCAged), oracle, simulator, evaluate, engine (real-model KV pool),
                  latency (fitted TTFT model), trace / branch_trace / rag_trace
-tests/           44 tests (incl. HF greedy parity on a tiny Qwen2)
+tests/           110 tests (incl. HF greedy parity on a tiny Qwen2, C++ vs Python parity)
 benchmarks/      compare_policies, multi_seed, real_model_parity, prefill_latency,
                  validate_latency_e2e, ttft_from_sim, workload_sweep, rag_order,
                  build_real_rag, paired
